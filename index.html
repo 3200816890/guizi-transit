@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142524">
+  <title>桂子出行 · 华师地铁指南</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="wuhan-data.js"></script>
+  <script defer src="network.js"></script>
+  <script defer src="map.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell mast-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><b></b></span>
+        <div><strong>桂子出行</strong><span lang="en">GUIZI TRANSIT</span></div>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="quiet" id="open-help"><i class="help-glyph" aria-hidden="true">?</i>操作指南</button>
+        <input id="network-file" type="file" accept=".json,application/json" hidden>
+        <button type="button" class="quiet import-button" id="import-network">导入线网</button>
+        <button type="button" class="light-button" id="load-demo"><span aria-hidden="true">↺</span> 恢复华师线网</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="page-intro" aria-labelledby="page-title">
+      <div><h1 id="page-title">华师地铁指南</h1><p>从武昌站返校，或从桂子山去省博、赶火车。按真实站序比较走法。</p></div>
+      <div class="network-counts" aria-label="线网规模">
+        <div><strong id="line-count">4</strong><span>条线路</span></div>
+        <div><strong id="station-count">28</strong><span>座车站</span></div>
+        <div><strong id="transfer-count">8</strong><span>座图内换乘站</span></div>
+      </div>
+    </section>
+    <div class="trip-shortcuts"><span>常用行程</span><div id="trips" role="group" aria-label="常用行程"></div></div>
+    <div class="import-feedback" id="data-feedback" role="status" hidden></div>
+    <div class="workspace">
+      <section class="map-panel" aria-labelledby="map-title">
+        <div class="map-top">
+          <div class="map-heading"><span class="map-mark" aria-hidden="true"><i></i><b></b></span><div><h2 id="map-title">华师周边线网</h2><span lang="en">WUHAN METRO · 线路节选</span></div></div>
+          <button class="zoom-button" type="button" id="zoom" aria-pressed="false"><i class="zoom-glyph" aria-hidden="true"></i><span>放大线网</span></button>
+        </div>
+        <div id="map-window" class="map-window" tabindex="0" aria-label="可滚动的地铁线网图">
+          <div id="map-stage" class="map-stage">
+            <canvas id="map-canvas" width="1000" height="448" aria-hidden="true"></canvas>
+            <div id="map-stations" role="group" aria-label="点击车站以设置起点或终点"></div>
+          </div>
+        </div>
+        <div class="map-bottom">
+          <div class="legend" id="legend" aria-label="地铁线路图例"></div>
+          <div class="map-key"><span class="transfer-key" aria-hidden="true"></span>换乘站</div>
+        </div>
+        <div class="map-readout" id="map-readout"><span class="signal" aria-hidden="true"></span><span id="map-status" role="status">点击图上车站可设置起点或终点</span></div>
+      </section>
+
+      <section class="planner pane" aria-labelledby="planner-title">
+        <div class="section-header"><h2 id="planner-title">行程规划</h2><span class="ticket-mark" aria-hidden="true"></span></div>
+        <div class="station-picker">
+          <div class="picker-track" aria-hidden="true"><i></i><b></b></div>
+          <div class="fields">
+            <label for="from">起点</label><div class="select-wrap"><select id="from"></select></div>
+            <div class="field-rule"></div>
+            <label for="to">终点</label><div class="select-wrap"><select id="to"></select></div>
+          </div>
+          <button type="button" class="swap" id="swap" aria-label="交换起终点" title="交换起终点">⇅</button>
+        </div>
+        <div class="mode-group" role="group" aria-label="规划策略">
+          <button type="button" id="mode-fast" aria-pressed="true">站数最少</button>
+          <button type="button" id="mode-few" aria-pressed="false">换乘最少</button>
+        </div>
+        <div class="trip-summary" id="trip-summary" aria-live="polite" aria-atomic="true"></div>
+        <div id="exit-hint" class="exit-hint" hidden></div>
+        <ol class="legs" id="legs" aria-label="分段乘车方案"></ol>
+        <div id="trip-message" class="trip-message" hidden></div>
+        <button type="button" id="play" class="play-button"><span class="play-icon" aria-hidden="true"></span><span id="play-label">播放行程</span></button>
+      </section>
+
+      <section class="incident pane" aria-labelledby="incident-title">
+        <div class="section-header"><h2 id="incident-title"><i class="incident-symbol" aria-hidden="true"></i>绕行设置</h2><span class="state-tag" id="service-state">未避开区间</span></div>
+        <p>选择本次出行想避开的区间，系统会重新规划。</p>
+        <div class="incident-controls">
+          <div class="select-wrap"><select id="edge-choice" aria-label="选择要避开的区间"></select></div>
+          <button class="incident-button" id="toggle-edge" type="button">避开区间</button>
+        </div>
+        <ul class="closures" id="closures" aria-label="已避开区间" hidden></ul>
+        <span class="sr-only" id="incident-feedback" role="status"></span>
+      </section>
+    </div>
+    <footer><details id="data-info"><summary>数据来源与收录范围</summary><p id="source-note"></p><ul id="source-links"></ul><button type="button" id="export-network" class="light-button">导出当前线网 JSON</button></details>
+      <nav class="project-links" aria-label="项目资源"><a href="data/hankou.json" download="汉口站迎新线网.json">下载汉口返校示例</a><a href="https://github.com/3200816890/guizi-transit">GitHub 源码</a></nav>
+      <span>按所载线网比较乘车站数和换乘次数。候车、步行和实时运行情况请以出行当天为准。</span></footer>
+  </main>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-inner"><div class="section-header"><h2 id="help-title">操作指南</h2><button type="button" class="close-dialog" data-close aria-label="关闭操作指南">×</button></div>
+      <ol class="help-list">
+        <li><strong>选择行程</strong><span>在「行程规划」选起点和终点，也可以点图上的站点。⇅ 可以交换两站。</span></li>
+        <li><strong>比较走法</strong><span>「站数最少」优先比较站数，「换乘最少」优先比较换乘次数。站数按经过的区间计，到达站计入，出发站不计。</span></li>
+        <li><strong>播放或绕行</strong><span>点「播放行程」跟车。在「绕行设置」选一个区间，点「避开区间」。点「取消避开」可恢复。</span></li>
+        <li><strong>导入真实线网</strong><span>先<a href="data/hankou.json" download="汉口站迎新线网.json">下载汉口站迎新线网</a>，关闭本窗口，点「导入线网」选择下载的 JSON。导入后可查看汉口火车站到广埠屯的直达路线。</span></li>
+      </ol>
+      <p class="dialog-note">「恢复华师线网」会重新载入华师周边区段，并选中武昌火车站到广埠屯的返校行程。</p>
+    </div>
+  </dialog>
+  <dialog id="station-dialog" aria-labelledby="station-name">
+    <div class="dialog-inner"><div class="section-header"><h2 id="station-name">车站</h2><button type="button" class="close-dialog" data-close aria-label="关闭车站详情">×</button></div>
+      <div id="station-lines" class="station-lines"></div>
+      <div class="dialog-actions"><button type="button" class="light-button" id="set-from">设为起点</button><button type="button" class="solid-button" id="set-to">设为终点</button></div>
+    </div>
+  </dialog>
+  <noscript>请开启浏览器的 JavaScript 以使用线路规划和互动地图。</noscript>
+</body>
+</html>
