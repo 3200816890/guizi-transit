@@ -10,6 +10,7 @@
   const initial = () => ({
     from: net.trips[0].from,
     to: net.trips[0].to,
+    via: [...net.trips[0].via],
     mode: "stops",
     closed: new Set()
   });
@@ -17,6 +18,17 @@
     route = null,
     selectedStation = null,
     importVersion = 0;
+  function readState(saved, compiled) {
+    const known = id => typeof id === "string" && Object.hasOwn(compiled.stations, id);
+    if (!known(saved.from) || !known(saved.to)) return null;
+    const via = Array.isArray(saved.via) ? saved.via : [];
+    return {
+      from: saved.from, to: saved.to,
+      via: [...new Set(via)].filter(id => known(id) && id !== saved.from && id !== saved.to).slice(0, Transit.maxVia),
+      mode: saved.mode === "few" ? "few" : "stops",
+      closed: new Set((Array.isArray(saved.closed) ? saved.closed : []).filter(id => Object.hasOwn(compiled.byEdge, id)))
+    };
+  }
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (saved) {
@@ -25,28 +37,37 @@
         net = savedNet;
         raw = saved.network;
       }
-      state = initial();
-      if (Object.hasOwn(net.stations, saved.from) && Object.hasOwn(net.stations, saved.to)) {
-        state = {
-          from: saved.from,
-          to: saved.to,
-          mode: saved.mode === "few" ? "few" : "stops",
-          closed: new Set((Array.isArray(saved.closed) ? saved.closed : []).filter(id => Object.hasOwn(net.byEdge, id)))
-        };
-      }
+      state = readState(saved, net) || initial();
     }
   } catch {
     raw = WUHAN_DATA;
     net = Transit.build(raw);
     state = initial();
   }
-  function save() {
-    try {
-      localStorage.setItem(key, JSON.stringify({
+  const entryUrl = new URL(location.href);
+  if (entryUrl.searchParams.has("trip")) {
+    const builtIn = Transit.build(WUHAN_DATA);
+    const preset = builtIn.trips.find(t => t.label === entryUrl.searchParams.get("trip"));
+    if (preset) {
+      raw = WUHAN_DATA;
+      net = builtIn;
+      state = {from: preset.from, via: [...preset.via], to: preset.to, mode: "stops", closed: new Set()};
+      entryUrl.searchParams.delete("trip");
+      // 读取一次后清除入口参数，刷新时才能继续此前编辑的行程。
+      try { history.replaceState(history.state, "", entryUrl.href); } catch { /* 文件预览器可能限制修改地址。 */ }
+    }
+  }
+  function snapshot() {
+    return {
         ...state,
+        via: [...state.via],
         closed: [...state.closed],
         network: raw === WUHAN_DATA ? null : raw
-      }));
+    };
+  }
+  function save() {
+    try {
+      localStorage.setItem(key, JSON.stringify(snapshot()));
     } catch {/* 无法使用存储时，当前页面仍可规划。 */}
   }
   const map = TransitMap.attach($("map-canvas"), $("map-stage"), $("map-stations"), openStation);
@@ -89,14 +110,18 @@
       $("edge-choice").append(group);
     }
     $("edge-choice").value = net.demoEdgeId;
+    $("place-query").value = "";
+    $("place-feedback").hidden = true;
     for (const trip of net.trips) {
       const button = create("button", "", trip.label);
       button.type = "button";
+      if (trip.via.length) button.className = "outing-shortcut";
       button.addEventListener("click", () => {
         feedback();
         state = {
           from: trip.from,
           to: trip.to,
+          via: [...trip.via],
           mode: "stops",
           closed: new Set()
         };
@@ -121,6 +146,107 @@
       $("source-links").append(li);
     }
   }
+  function action(label, handler, css = "small-button") {
+    const button = create("button", css, label);
+    button.type = "button";
+    button.addEventListener("click", handler);
+    return button;
+  }
+  function viaLabel(id) {
+    if (id === state.from) return "当前起点";
+    if (id === state.to) return "当前终点";
+    if (state.via.includes(id)) return "已加入经停";
+    return state.via.length >= Transit.maxVia ? "经停已满" : "加入经停";
+  }
+  function addVia(id) {
+    if (!Object.hasOwn(net.stations, id) || viaLabel(id) !== "加入经停") return;
+    state.via.push(id);
+    update("已将" + id + "加入经停，排在第 " + state.via.length + " 处。");
+  }
+  function setEndpoint(field, id) {
+    state[field] = id;
+    state.via = state.via.filter(station => station !== id);
+    update("已将" + id + "设为" + (field === "from" ? "起点" : "终点") + "。");
+  }
+  function renderVias() {
+    const list = $("via-list"), select = $("via-choice"), previous = select.value;
+    $("via-count").textContent = state.via.length + " / " + Transit.maxVia;
+    $("visit-key").hidden = !state.via.length;
+    list.replaceChildren();
+    for (const [i, id] of state.via.entries()) {
+      const row = create("li"), name = create("span", "via-name", id);
+      row.append(create("b", "visit-no", i + 1), name);
+      for (const [label, delta] of [["上移", -1], ["下移", 1], ["移除", 0]]) {
+        const target = i + delta;
+        const button = action(label, () => {
+          if (delta) [state.via[i], state.via[target]] = [state.via[target], state.via[i]];
+          else state.via.splice(i, 1);
+          update("已更新经停顺序。");
+          const row = list.children[Math.min(target, list.children.length - 1)];
+          (row?.querySelector("button:enabled") || select).focus();
+        }, "via-action");
+        button.setAttribute("aria-label", label + id);
+        button.disabled = target < 0 || target >= state.via.length;
+        row.append(button);
+      }
+      list.append(row);
+    }
+    select.replaceChildren(new Option("选择要下车游览的站", ""));
+    for (const id of Object.keys(net.stations)) {
+      if (viaLabel(id) === "加入经停") select.add(new Option(id, id));
+    }
+    select.value = [...select.options].some(o => o.value === previous) ? previous : "";
+    select.disabled = select.options.length === 1;
+    $("add-via").disabled = !select.value;
+    $("optimize").hidden = state.via.length < 2;
+    $("optimize").disabled = !route;
+  }
+  function renderPlaces() {
+    const section = $("places-section"), query = $("place-query").value.trim().toLowerCase();
+    $("jump-places").hidden = section.hidden = !net.places.length;
+    const list = $("place-list");
+    list.replaceChildren();
+    for (const place of net.places) {
+      if (![place.name, place.station, place.kind].some(v => v.toLowerCase().includes(query))) continue;
+      const card = create("article", "place-card"), meta = create("div", "place-meta");
+      for (const id of net.stations[place.station].lines) meta.append(badge(net.byLine[id]));
+      meta.append(create("span", "", place.station + "站 · " + place.kind));
+      const source = create("a", "", "到访指引");
+      source.href = place.url;
+      source.target = "_blank";
+      source.rel = "noopener noreferrer";
+      source.setAttribute("aria-label", place.name + "的到访指引");
+      const controls = create("div", "place-actions");
+      const label = viaLabel(place.station);
+      function choosePlace(via) {
+        if (via) addVia(place.station);
+        else setEndpoint("to", place.station);
+        $("place-feedback").hidden = false;
+        $("place-change").textContent = place.name + (via ? "已加入经停。" : "已设为终点。");
+        $("place-feedback").querySelector("a").focus({preventScroll: true});
+      }
+      const add = action(label, () => choosePlace(true));
+      add.disabled = label !== "加入经停";
+      const dest = action(place.station === state.to ? "已是终点" : "设为终点", () => choosePlace(false), "text-button");
+      dest.disabled = place.station === state.to;
+      controls.append(add, dest, source);
+      card.append(meta, create("h3", "", place.name), create("p", "", place.access), controls);
+      list.append(card);
+    }
+    $("place-empty").hidden = Boolean(list.children.length) || !net.places.length;
+    $("place-empty").textContent = "没有找到这个地点。试试地铁站名，或清空搜索框查看全部。";
+  }
+  function appendLegs(list, steps) {
+    for (const [i, leg] of Transit.groupLegs(net, steps).entries()) {
+      if (i) list.append(create("li", "leg-change", "在" + leg.from + "换乘"));
+      const item = create("li", "leg"), detail = create("div"), header = create("div", "leg-title"), line = net.byLine[leg.line];
+      header.append(badge(line), line.name, create("span", "leg-direction", "往" + leg.direction + "方向"));
+      detail.append(header, create("div", "leg-path", leg.from + " 至 " + leg.to));
+      item.append(detail, create("span", "leg-time", leg.hops + " 站"));
+      list.append(item);
+    }
+  }
+  const stopString = part => [part.from, ...part.steps.map(s => s.to)].join("　›　");
   function renderTrip() {
     const summary = $("trip-summary"),
       list = $("legs"),
@@ -131,36 +257,42 @@
     list.hidden = !hasSteps;
     $("trip-message").hidden = hasSteps;
     $("play").disabled = !hasSteps;
-    hint.hidden = !route || !net.hints[state.to];
-    hint.textContent = net.hints[state.to] || "";
+    $("save-trip").disabled = $("export-ticket").disabled = !hasSteps;
+    hint.textContent = net.hints[state.to] || net.byStationPlaces[state.to]?.[0].access || "";
+    hint.hidden = !hasSteps || !hint.textContent;
     if (!hasSteps) {
-      const same = state.from === state.to;
+      const same = Boolean(route) && state.from === state.to;
       summary.append(create("strong", "trip-empty", same ? "已在终点" : "本线网内暂无可达路线"));
-      $("trip-message").textContent = same ? "起终点相同，无需乘车。" : "试试取消绕行设置，或更换起终点。";
+      $("trip-message").textContent = same ? "起终点相同，无需乘车。" : "试试取消绕行设置，或调整起终点和经停站。";
       return;
     }
     const hops = create("div", "duration");
     hops.id = "hops";
     hops.append(create("strong", "", route.hops), "站");
     const facts = create("div", "trip-facts");
-    facts.append(create("b", "", route.transfers ? "换乘 " + route.transfers + " 次" : "直达 · 0 次换乘"), create("span", "", "站数不含出发站"));
+    facts.append(create("b", "", route.transfers || state.via.length ? "换乘 " + route.transfers + " 次" : "直达 · 0 次换乘"), create("span", "", state.via.length ? "经停 " + state.via.length + " 处 · 分 " + route.segments.length + " 段乘车" : "站数不含出发站"));
     summary.append(hops, facts);
-    const legs = Transit.groupLegs(net, route.steps);
-    for (const [i, leg] of legs.entries()) {
-      if (i) list.append(create("li", "leg-change", "在" + leg.from + "换乘"));
-      const item = create("li", "leg");
-      const detail = create("div"),
-        header = create("div", "leg-title"),
-        line = net.byLine[leg.line];
-      header.append(badge(line), line.name, create("span", "leg-direction", "往" + leg.direction + "方向"));
-      detail.append(header, create("div", "leg-path", leg.from + " 至 " + leg.to));
-      item.append(detail, create("span", "leg-time", leg.hops + " 站"));
-      list.append(item);
+    if (state.via.length) {
+      list.append(create("li", "segment-note", "经停处出站游览，再进站乘坐下一段。换乘次数按各段相加。"));
+      for (const [i, part] of route.segments.entries()) {
+        const item = create("li"), details = create("details", "segment"), title = create("summary");
+        title.append(create("span", "", part.from + " → " + part.to), create("small", "", part.hops + " 站"));
+        const inner = create("ol", "segment-legs");
+        appendLegs(inner, part.steps);
+        details.append(title, inner, create("p", "segment-stops", stopString(part)));
+        const visit = net.byStationPlaces[part.to]?.[0];
+        if (i < state.via.length && visit) details.append(create("p", "visit-note", visit.name + " · " + visit.access));
+        details.open = i === 0;
+        item.append(details);
+        list.append(item);
+      }
+      return;
     }
+    appendLegs(list, route.steps);
     const last = create("li"),
       detail = create("details", "leg-stops");
     detail.id = "stop-list";
-    detail.append(create("summary", "", "查看途经站点"), create("p", "", [state.from, ...route.steps.map(s => s.to)].join("　›　")));
+    detail.append(create("summary", "", "查看途经站点"), create("p", "", stopString(route.segments[0])));
     last.append(detail);
     list.append(last);
   }
@@ -205,35 +337,40 @@
     $("play").classList.remove("playing");
     $("map-readout").classList.remove("is-playing");
   }
-  function update(note = "点击图上车站可设置起点或终点") {
+  function update(note = "点击图上车站可设为起点、经停站或终点") {
     stop();
-    route = Transit.plan(net, state.from, state.to, state.mode, state.closed);
+    route = Transit.itinerary(net, state);
+    $("place-feedback").hidden = true;
+    $("opt-result").hidden = true;
+    $("opt-result").replaceChildren();
     phases = [];
-    let time = 0,
-      lastLine = null;
-    for (const step of route?.steps || []) {
-      if (lastLine && lastLine !== step.edge.line) {
-        phases.push({
-          start: time,
-          end: time + 1200,
-          station: step.from,
-          line: step.edge.line
-        });
+    let time = 0;
+    for (const [i, part] of (route?.segments || []).entries()) {
+      if (i) {
+        phases.push({start: time, end: time + 1200, station: part.from, visit: i});
         time += 1200;
       }
-      phases.push({
-        start: time,
-        end: time + 1000,
-        step
-      });
-      time += 1000;
-      lastLine = step.edge.line;
+      let lastLine = null;
+      for (const step of part.steps) {
+        if (lastLine && lastLine !== step.edge.line) {
+          phases.push({start: time, end: time + 1200, station: step.from, line: step.edge.line});
+          time += 1200;
+        }
+        phases.push({start: time, end: time + 1000, step});
+        time += 1000;
+        lastLine = step.edge.line;
+      }
     }
     $("from").value = state.from;
     $("to").value = state.to;
     $("mode-fast").setAttribute("aria-pressed", String(state.mode === "stops"));
     $("mode-few").setAttribute("aria-pressed", String(state.mode === "few"));
-    [...$("trips").children].forEach((btn, i) => btn.setAttribute("aria-pressed", String(net.trips[i].from === state.from && net.trips[i].to === state.to)));
+    [...$("trips").children].forEach((btn, i) => {
+      const t = net.trips[i];
+      btn.setAttribute("aria-pressed", String(t.from === state.from && t.to === state.to && t.via.join("/") === state.via.join("/")));
+    });
+    renderVias();
+    renderPlaces();
     renderTrip();
     renderAvoided();
     map.update({
@@ -272,7 +409,7 @@
     } else {
       const s = net.stations[p.station];
       map.move([s.x, s.y]);
-      if (i !== announced) status("在" + p.station + "换乘" + net.byLine[p.line].name + "。");
+      if (i !== announced) status(p.visit ? "第 " + p.visit + " 处经停，在" + p.station + "下车游览。" : "在" + p.station + "换乘" + net.byLine[p.line].name + "。");
     }
     announced = i;
     frame = requestAnimationFrame(animate);
@@ -307,19 +444,37 @@
   }
   $("edge-choice").addEventListener("change", edgeButton);
   $("toggle-edge").addEventListener("click", () => toggleEdge($("edge-choice").value));
+  $("place-query").addEventListener("input", renderPlaces);
+  $("via-choice").addEventListener("change", () => { $("add-via").disabled = !$("via-choice").value; });
+  $("add-via").addEventListener("click", () => { addVia($("via-choice").value); $("via-choice").focus(); });
+  $("optimize").addEventListener("click", () => {
+    const before = route, best = Transit.itinerary(net, state, true);
+    if (!before || !best) return;
+    const prev = [...state.via];
+    state.via = best.via;
+    const same = prev.every((id, i) => id === state.via[i]);
+    update(same ? "当前经停顺序已经最优。" : "已按所选策略调整经停顺序。");
+    const box = $("opt-result");
+    box.hidden = false;
+    const metric = before.hops + " 站 → " + best.hops + " 站";
+    const delta = before.hops - best.hops;
+    const difference = delta === 0 ? "" : "，" + (delta > 0 ? "少坐 " : "多坐 ") + Math.abs(delta) + " 站";
+    box.append(create("strong", "", same ? "当前顺序已经最优" : metric + difference));
+    box.append(create("span", "", same ? best.hops + " 站 · 换乘 " + best.transfers + " 次" : "换乘 " + before.transfers + " 次 → " + best.transfers + " 次"));
+    if (!same) box.append(action("恢复原顺序", () => { state.via = prev; update("已恢复优化前的经停顺序。"); $("optimize").focus(); }, "text-button"));
+  });
   for (const field of ["from", "to"]) {
     $(field).addEventListener("change", () => {
-      state[field] = $(field).value;
-      update();
+      setEndpoint(field, $(field).value);
     });
     $("set-" + field).addEventListener("click", () => {
-      state[field] = selectedStation;
       $("station-dialog").close();
-      update();
+      setEndpoint(field, selectedStation);
     });
   }
   $("swap").addEventListener("click", () => {
     [state.from, state.to] = [state.to, state.from];
+    state.via.reverse();
     update();
   });
   for (const [id, mode] of [["mode-fast", "stops"], ["mode-few", "few"]]) $(id).addEventListener("click", () => {
@@ -338,8 +493,18 @@
       item.append(badge(line), line.name);
       $("station-lines").append(item);
     }
+    $("station-places").replaceChildren();
+    for (const place of net.byStationPlaces[id] || []) {
+      $("station-places").append(create("strong", "", place.name), create("p", "", place.access));
+    }
+    $("set-via").textContent = viaLabel(id);
+    $("set-via").disabled = viaLabel(id) !== "加入经停";
     $("station-dialog").showModal();
   }
+  $("set-via").addEventListener("click", () => {
+    $("station-dialog").close();
+    addVia(selectedStation);
+  });
   $("open-help").addEventListener("click", () => $("help-dialog").showModal());
   document.querySelectorAll("[data-close]").forEach(btn => btn.addEventListener("click", () => btn.closest("dialog").close()));
   document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("click", e => {
@@ -353,10 +518,10 @@
     if (!on) $("map-window").scrollLeft = 0;
   }
   $("zoom").addEventListener("click", () => zoom(!$("map-stage").classList.contains("zoomed")));
-  function install(data, compiled, message) {
+  function install(data, compiled, message, restored = null) {
     raw = data;
     net = compiled;
-    state = initial();
+    state = restored || initial();
     selectedStation = null;
     zoom(false);
     buildControls();
@@ -383,14 +548,28 @@
     }
   });
   $("export-network").addEventListener("click", () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(raw, null, 2)], {
-      type: "application/json;charset=utf-8"
-    }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = net.title + ".json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    TripBook.download(JSON.stringify(raw, null, 2), net.title + ".json", "application/json;charset=utf-8");
+  });
+  if (location.protocol === "file:") {
+    for (const link of document.querySelectorAll('a[download="汉口站迎新线网.json"]')) {
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        const sample = JSON.parse($("file-sample").textContent);
+        TripBook.download(JSON.stringify(sample, null, 2), link.download, "application/json;charset=utf-8");
+      });
+    }
+  }
+  $("export-ticket").addEventListener("click", () => {
+    if (route?.steps.length) TripBook.download("\uFEFF" + TripBook.ticket(net, state, route), state.from + "至" + state.to + "-乘车单.txt", "text/plain;charset=utf-8");
+  });
+  TripBook.attach(() => ({
+    state: snapshot(), hops: route.hops, transfers: route.transfers, networkTitle: net.title
+  }), record => {
+    const data = record.state.network || WUHAN_DATA, compiled = Transit.build(data);
+    const restored = readState(record.state, compiled);
+    if (!restored) throw new Error("无效存档");
+    importVersion++;
+    install(data, compiled, "已打开保存的行程「" + record.name + "」。", restored);
   });
   zoom(false);
   buildControls();

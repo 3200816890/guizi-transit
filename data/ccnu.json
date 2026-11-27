@@ -328,6 +328,45 @@
       "label": "周末去省博",
       "from": "广埠屯",
       "to": "省博湖北日报"
+    },
+    {
+      "label": "周末两站游",
+      "from": "广埠屯",
+      "via": [
+        "光谷广场",
+        "省博湖北日报"
+      ],
+      "to": "武汉东站"
+    }
+  ],
+  "places": [
+    {
+      "name": "湖北省博物馆",
+      "station": "省博湖北日报",
+      "kind": "文博",
+      "access": "从 A 口出站，经黄鹂路、省博路步行到博物馆南门。",
+      "url": "https://hbww.org.cn/fuwu/index.html"
+    },
+    {
+      "name": "光谷世界城步行街",
+      "station": "光谷广场",
+      "kind": "街区",
+      "access": "从 K 口出站，可步行至光谷世界城步行街。",
+      "url": "https://sw.wuhan.gov.cn/xwdt/gzdt/202502/t20250201_2528118.shtml"
+    },
+    {
+      "name": "华师桂子山校区北门",
+      "station": "广埠屯",
+      "kind": "校园",
+      "access": "从 A 口出站，步行到华中师范大学桂子山校区北门。",
+      "url": "https://www.ccnu.edu.cn/zjhs/syxx/jtxx.htm"
+    },
+    {
+      "name": "楚河汉街",
+      "station": "楚河汉街",
+      "kind": "街区",
+      "access": "乘 4 号线至楚河汉街站，出站步行到汉街，沿楚河逛水岸街区。",
+      "url": "https://sw.wuhan.gov.cn/xwdt/gzdt/202610/t20261008_2857246.shtml"
     }
   ],
   "hints": {

@@ -131,6 +131,22 @@
   "hints": {
     "广埠屯": "从广埠屯站 A 口出站，步行至华中师范大学桂子山校区北门。"
   },
+  "places": [
+    {
+      "name": "江汉路步行街",
+      "station": "江汉路",
+      "kind": "街区",
+      "access": "在江汉路站下车，出站后步行进入步行街。",
+      "url": "https://sw.wuhan.gov.cn/xwdt/gzdt/202610/t20261008_2857246.shtml"
+    },
+    {
+      "name": "华师桂子山校区北门",
+      "station": "广埠屯",
+      "kind": "校园",
+      "access": "从 A 口出站，步行到华中师范大学桂子山校区北门。",
+      "url": "https://www.ccnu.edu.cn/zjhs/syxx/jtxx.htm"
+    }
+  ],
   "sampleEdge": "2/中南路/宝通寺",
   "sources": [
     {

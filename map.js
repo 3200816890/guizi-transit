@@ -144,6 +144,14 @@ const TransitMap = (() => {
       ctx.fillStyle = active ? "#f4f8e7" : "#d2dfd1";
       ctx.fillText(station.name, station.x + station.dx, station.y + station.dy);
     }
+    for (const [index, id] of (state.via || []).entries()) {
+      const {x, y} = stations[id];
+      dot(ctx, x, y, 10.5, "#ffce89", "#162b27", 2);
+      ctx.textAlign = "center";
+      ctx.font = "bold 15px " + mono;
+      ctx.fillStyle = "#302a20";
+      ctx.fillText(String(index + 1), x, y + 0.5);
+    }
     if (state.from === state.to) endpointLabel(ctx, stations[state.from], "起终");else {
       endpointLabel(ctx, stations[state.from], "起");
       endpointLabel(ctx, stations[state.to], "终");

@@ -4,6 +4,7 @@ const Transit = (() => {
   const width = 1000,
     height = 448;
   const own = (o, k) => Object.hasOwn(o, k);
+  const maxVia = 4;
   const fail = message => {
     throw new Error(message);
   };
@@ -14,6 +15,11 @@ const Transit = (() => {
   function point(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > width || y > height) fail("站点或折点坐标超出 1000 × 448 的图面。");
     return [x, y];
+  }
+  function httpsUrl(value) {
+    const url = new URL(value);
+    if (url.protocol !== "https:") fail("资料链接须使用 HTTPS。");
+    return url.href;
   }
   function build(data) {
     if (!data || data.version !== 1 || !data.stations || Array.isArray(data.stations) || typeof data.stations !== "object") fail("需要版本为 1、带 stations 和 lines 的线网 JSON。");
@@ -87,10 +93,14 @@ const Transit = (() => {
     if (!Array.isArray(tripRows) || !tripRows.length || tripRows.length > 12) fail("行程示例需有 1 至 12 条。");
     const trips = tripRows.map(t => {
       if (!t || !own(stations, t.from) || !own(stations, t.to)) fail("示例行程引用了未知车站。");
+      const via = t.via ?? [];
+      if (!Array.isArray(via) || via.length > maxVia || new Set(via).size !== via.length ||
+          via.some(id => typeof id !== "string" || !own(stations, id) || id === t.from || id === t.to)) fail("示例行程的经停站无效。");
       return {
         label: cleanText(t.label, 24),
         from: t.from,
-        to: t.to
+        to: t.to,
+        via: [...via]
       };
     });
     const hints = Object.create(null);
@@ -99,13 +109,18 @@ const Transit = (() => {
       hints[id] = cleanText(hint, 160);
     }
     if (data.sources && (!Array.isArray(data.sources) || data.sources.length > 20)) fail("资料来源格式无效。");
-    const sources = (data.sources || []).map(s => {
-      const url = new URL(s.url);
-      if (url.protocol !== "https:") fail("资料链接须使用 HTTPS。");
-      return {
-        label: cleanText(s.label),
-        url: url.href
+    const sources = (data.sources || []).map(s => ({label: cleanText(s.label), url: httpsUrl(s.url)}));
+    const places = data.places ?? [];
+    if (!Array.isArray(places) || places.length > 100) fail("沿线地点格式无效。");
+    const byStationPlaces = Object.create(null);
+    const placesList = places.map(p => {
+      if (!p || typeof p.station !== "string" || !own(stations, p.station)) fail("沿线地点引用了未知车站。");
+      const place = {
+        name: cleanText(p.name, 45), station: p.station, kind: cleanText(p.kind, 12),
+        access: cleanText(p.access, 160), url: httpsUrl(p.url)
       };
+      (byStationPlaces[p.station] ??= []).push(place);
+      return place;
     });
     const demoEdgeId = data.sampleEdge || edges[0].id;
     if (!own(byEdge, demoEdgeId)) fail("示例区间不存在。");
@@ -118,15 +133,20 @@ const Transit = (() => {
       byLine,
       byEdge,
       trips,
+      places: placesList,
+      byStationPlaces,
       hints,
       sources,
       demoEdgeId
     };
   }
+  function compareCost(a, b, mode) {
+    return mode === "few" ? a.transfers - b.transfers || a.hops - b.hops : a.hops - b.hops || a.transfers - b.transfers;
+  }
   // 每个状态包含车站和抵达线路。代价按所选策略进行字典序比较。
   function plan(net, from, to, mode = "stops", avoided = new Set()) {
     if (!own(net.stations, from) || !own(net.stations, to)) return null;
-    const compare = mode === "few" ? (a, b) => a.transfers - b.transfers || a.hops - b.hops : (a, b) => a.hops - b.hops || a.transfers - b.transfers;
+    const compare = (a, b) => compareCost(a, b, mode);
     const first = {
       at: from,
       line: "",
@@ -194,11 +214,45 @@ const Transit = (() => {
     }
     return legs;
   }
+  // 经停表示出站游览，下一段从该站重新上车。两段之间独立计算换乘。
+  function itinerary(net, state, optimize = false) {
+    const {from, to, via, mode, closed} = state;
+    if (via.length > maxVia) fail("一趟行程最多可安排 4 个经停站。");
+    const cache = new Map();
+    function assemble(order) {
+      const stops = [from, ...order, to], segments = [];
+      let hops = 0, transfers = 0;
+      for (let i = 1; i < stops.length; i++) {
+        const a = stops[i-1], b = stops[i], key = a + "/" + b;
+        if (!cache.has(key)) cache.set(key, plan(net, a, b, mode, closed));
+        const part = cache.get(key);
+        if (!part) return null;
+        hops += part.hops;
+        transfers += part.transfers;
+        segments.push({from: a, to: b, ...part});
+      }
+      return {hops, transfers, segments, via: [...order], steps: segments.flatMap(s => s.steps)};
+    }
+    let best = assemble(via);
+    if (!optimize || via.length < 2 || !best) return best;
+    function permute(order, remaining) {
+      if (remaining.length === 0) {
+        const candidate = assemble(order);
+        if (candidate && compareCost(candidate, best, mode) < 0) best = candidate;
+        return;
+      }
+      for (const id of remaining) permute([...order, id], remaining.filter(s => s !== id));
+    }
+    permute([], via);
+    return best;
+  }
   return {
     width,
     height,
     build,
     plan,
+    itinerary,
+    maxVia,
     groupLegs
   };
 })();
